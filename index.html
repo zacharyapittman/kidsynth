@@ -34,7 +34,7 @@ canvas{width:74px;height:52px;flex:none;background:#1d1948;border-radius:6px}
 #logo{height:48px;margin-top:2px}#strip{order:4;flex-basis:100%;display:none;flex-wrap:wrap;gap:5px;justify-content:center;align-items:center;font-size:11px}
 .mapping #bank>:not(#strip):not(#tools):not(#fx){display:none}.mapping #strip{display:flex}.mapping [data-map]{outline:2px dashed #fff;outline-offset:1px}.mapping [data-map].has{outline-style:solid;outline-color:#59e0b0}.mapping [data-map].sel{outline:3px solid #ffd23f}
 input[type=number],select{font:inherit;background:#1d1948;color:inherit;border:0;border-radius:5px;padding:3px;width:52px}select{width:auto;max-width:190px}
-#pop{position:fixed;z-index:9;left:10px;right:10px;top:calc(10px + env(safe-area-inset-top,0px));max-width:380px;max-height:60%;overflow:auto;touch-action:pan-y;margin:auto;background:#342d78;border:2px solid #c3a6ff;border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px}#pop[hidden]{display:none}#pop label{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#pop{position:fixed;z-index:9;left:10px;right:10px;top:calc(10px + env(safe-area-inset-top,0px));max-width:380px;max-height:60%;overflow:auto;touch-action:pan-y;margin:auto;background:#342d78;border:2px solid #c3a6ff;border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px}#pop[hidden]{display:none}#pop fieldset>div{margin:4px 0}#outs select{min-width:0;max-width:220px}#pop label{display:flex;justify-content:space-between;align-items:center;gap:8px}
 @media (orientation:landscape) and (min-width:700px),(orientation:landscape) and (pointer:coarse){#logo{height:44px;margin:0}#tools{order:3;flex:none;flex-wrap:wrap;width:150px}#strip{flex:1}}
 .knob:active{cursor:grabbing}
 main,#bank,#keys{width:100%;max-width:1100px;margin-left:auto;margin-right:auto}
@@ -81,25 +81,42 @@ const G=v=>{const g=ctx.createGain();g.gain.value=v;return g};
 function start(){if(ctx){if(ctx.state!=='running')ctx.resume();return}
 try{navigator.audioSession.type='playback'}catch{}
 ctx=new(window.AudioContext||window.webkitAudioContext)();
-const f=ctx.createBiquadFilter(),trem=G(1),wet=G(0),dl=ctx.createDelay(),master=G(.5),lim=ctx.createDynamicsCompressor();
+const f=ctx.createBiquadFilter(),trem=G(1),wet=G(0),dl=ctx.createDelay(),dr=ctx.createDelay(),master=G(.5),lim=ctx.createDynamicsCompressor();
 lim.threshold.value=-10;lim.ratio.value=20;lim.attack.value=.002;
 const bus=G(1),reso=G(1),out=G(1),clean=G(1),warm=G(0),pre=G(.25),sat=shaper(x=>Math.tanh(1.5*x)/1.5),post=G(.25),top=shaper(ceiling);
 bus.connect(reso);reso.connect(f);f.connect(trem);trem.connect(clean);clean.connect(out);trem.connect(pre);pre.connect(sat);sat.connect(warm);warm.connect(out);
-out.connect(master);out.connect(dl);dl.connect(wet);wet.connect(master);master.connect(lim);lim.connect(post);post.connect(top);top.connect(ctx.destination);
+out.connect(master);out.connect(dl);out.connect(dr);const wide=ctx.createChannelMerger(2);dl.connect(wide,0,0);dr.connect(wide,0,1);wide.connect(wet);wet.connect(master);master.connect(lim);lim.connect(post);post.connect(top);const spk=G(1);spk.channelCountMode='explicit';top.connect(spk);spk.connect(ctx.destination);
 // a tiny inaudible signal keeps the filter running, so knob moves apply while no note plays
 const keep=ctx.createConstantSource();keep.offset.value=1e-6;keep.connect(f);keep.start();
-const an=ctx.createAnalyser();an.fftSize=1024;top.connect(an);const pk=ctx.createAnalyser();pk.fftSize=1024;lim.connect(pk);meter(an,pk);
-dl.delayTime.value=.022;
+const an=ctx.createAnalyser();an.fftSize=1024;top.connect(an);meter(an);
+dl.delayTime.value=dr.delayTime.value=.022;
 const cv=ctx.createConvolver(),rg=G(0),len=Math.round(ctx.sampleRate*3.5),ir=ctx.createBuffer(2,len,ctx.sampleRate);
 for(let c=0;c<2;c++){const b=ir.getChannelData(c);for(let i=0;i<len;i++)b[i]=(Math.random()*2-1)*Math.exp(-6.9*i/len)}
-cv.buffer=ir;out.connect(cv);wet.connect(cv);cv.connect(rg);rg.connect(master);const c=ctx.createOscillator(),cg=G(.005);c.frequency.value=.8;c.connect(cg);cg.connect(dl.delayTime);c.start();
+cv.buffer=ir;out.connect(cv);wet.connect(cv);cv.connect(rg);rg.connect(master);const c=ctx.createOscillator(),cg=G(.005);c.frequency.value=.8;c.connect(cg);cg.connect(dl.delayTime);const inv=G(-1);cg.connect(inv);inv.connect(dr.delayTime);c.start();
 const lfo=ctx.createOscillator(),pitch=G(0),filt=G(0),vol=G(0);lfo.connect(pitch);lfo.connect(filt);lfo.connect(vol);filt.connect(f.detune);vol.connect(trem.gain);lfo.start();
-ctx.n={bus,reso,clean,warm,rg,f,wet,master,lfo,pitch,filt,vol,trem};makeWave();apply(true)}
-function meter(an,pk){let hit=0;const d=new Float32Array(an.fftSize),b=$('#meter i');let lv=0;const step=()=>{pk.getFloatTimeDomainData(d);if(d.some(x=>Math.abs(x)>.7))hit=performance.now();audioInfo(performance.now()-hit<800);an.getFloatTimeDomainData(d);let p=0;for(const x of d)p=Math.max(p,Math.abs(x));
+ctx.n={spk,bus,reso,clean,warm,rg,f,wet,master,lfo,pitch,filt,vol,trem};makeWave();apply(true);setMono();route()}
+function meter(an){const d=new Float32Array(an.fftSize),b=$('#meter i');let lv=0;const step=()=>{an.getFloatTimeDomainData(d);let p=0;for(const x of d)p=Math.max(p,Math.abs(x));
 const db=20*Math.log10(p||1e-6);lv=Math.max(Math.min(1,Math.max(0,(db+48)/48)),lv-.02);b.style.width=100*lv+'%';b.style.background=lv>.96?'#ff7a9c':lv>.85?'#ffd23f':'#59e0b0';requestAnimationFrame(step)};step()}
-function audioInfo(limiting){const e=$('#aud');if(!e)return;const ms=((ctx.baseLatency||0)+(ctx.outputLatency||0))*1000,
-t=['Sample rate: '+ctx.sampleRate/1000+' kHz','Latency: '+(ms?Math.round(ms)+' ms':'not reported'),limiting?'● Limiting peaks':'○ Level OK'].join('\n');
-if(e.textContent!==t)e.textContent=t;e.style.color=limiting?'#ffd23f':''}
+// audio output is a choice for this device, so it is kept out of backups
+const A={mono:false,sink:'',name:'',...load('audio',{})},canPick=!!(window.AudioContext&&'setSinkId'in AudioContext.prototype&&navigator.mediaDevices?.enumerateDevices);
+let outs=[],outNote='';
+function setMono(){if(ctx)ctx.n.spk.channelCount=A.mono?1:2}
+async function devices(){const l=await navigator.mediaDevices.enumerateDevices();outs=l.filter(d=>d.kind==='audiooutput'&&d.label&&d.deviceId&&!['default','communications'].includes(d.deviceId))}
+// use the chosen device when it is there, and the system default when it is not
+async function route(){if(!canPick)return;try{await devices()}catch{}
+const want=A.sink&&(!outs.length||outs.some(d=>d.deviceId===A.sink))?A.sink:'';
+if(ctx){try{if((ctx.sinkId||'')!==want)await ctx.setSinkId(want)}catch{try{await ctx.setSinkId('')}catch{}}}fillOuts()}
+async function showDevices(){outNote='';try{const m=await navigator.mediaDevices.getUserMedia({audio:true});try{await devices()}finally{m.getTracks().forEach(t=>t.stop())}
+if(!outs.length)outNote='No other output devices were found.'}catch{outNote='Device names need microphone permission. It was not given.'}await route()}
+function fillOuts(){const e=$('#outs');if(!e)return;e.textContent='';
+if(!canPick){e.append('To change speakers or headphones, use your device’s sound settings.');return}
+const list=[['','System default'],...outs.map(d=>[d.deviceId,d.label])],here=list.some(o=>o[0]===A.sink);
+if(!here)list.push([A.sink,(A.name||'Chosen device')+' (not available)']);
+e.append(field('Device',select(list,A.sink,v=>{A.sink=v;A.name=outs.find(d=>d.deviceId===v)?.label||'';store('audio',A);outNote='';start();route()})));
+if(!outs.length)e.append(btn('Show devices',showDevices));if(outNote)e.append(mk('div',{},outNote))}
+function audioOut(){const mode=(t,m)=>mk('button',{onclick:()=>{A.mono=m;store('audio',A);setMono();settings()},ariaPressed:String(A.mono===m)},t);
+return mk('fieldset',{},mk('legend',{},'Audio output'),mk('div',{},mode('Stereo',false),' ',mode('Mono',true)),mk('div',{id:'outs'}))}
+if(canPick)navigator.mediaDevices.addEventListener?.('devicechange',route);
 // double-click or double-tap goes back to the loaded saved sound, or the built-in default
 let loaded=load('loaded','');const setLoaded=k=>{loaded=k;store('loaded',k)};
 function doubleTap(e){let last=0,x,y,t;e.addEventListener('pointerup',ev=>{last=Math.hypot(ev.clientX-x,ev.clientY-y)<10&&ev.timeStamp-t<300?ev.timeStamp:0});
@@ -244,10 +261,10 @@ field('Note channel',select([[0,'All'],...Array.from({length:16},(_,i)=>[i+1,i+1
 field('Knob and Fader Takeover',select([['jump','Jump'],['pickup','Pick-up'],['scale','Value scaling']],S.take,v=>save('take',v))),
 field('Mod wheel controls',select([['none','None'],['depth','Wobble amount'],['rate','Wobble speed'],['cut','Cutoff'],['res','Resonance'],['vol','Volume'],['skew','Lopsided'],['cho','Chorus amount'],['rv','Reverb amount']],S.mod,v=>{delete seen.wheel;save('mod',v);settings()})),...modRange(),
 field('Mod wheel takeover',select([['jump','Jump'],['pickup','Pick-up'],['scale','Value scaling']],S.modTake,v=>{delete seen.wheel;save('modTake',v)})),field('Velocity sensitive',check('vel')),
-mk('fieldset',{},mk('legend',{},'Audio output'),mk('div',{id:'aud',style:'white-space:pre-line'},'Play a note to start audio.')),...extras(),mk('button',{onclick:()=>{P2.hidden=true;pending=null}},'Done'));P2.scrollTop=top}
+audioOut(),...extras(),mk('button',{onclick:()=>{P2.hidden=true;pending=null}},'Done'));fillOuts();P2.scrollTop=top}
 function modRange(){const id=S.mod;if(!els[id])return[];const[a,b,st]=lim(id),r=S.modRange?.[id]||{};
 return[dual(a,b,st,r.lo??a,r.hi??b,'Wheel',(lo,hi)=>{S.modRange={...S.modRange,[id]:{lo,hi}};delete seen.wheel;store('settings',S)})]}
-const V='1.4.0';$('#ver').textContent='v'+V;let note='',pending=null,found=null,um='';
+const V='1.5.0';$('#ver').textContent='v'+V;let note='',pending=null,found=null,um='';
 const btn=(t,fn)=>mk('button',{onclick:fn},t),redraw=()=>{if(!$('#pop').hidden)settings()};
 async function backup(){const name='kidsynth-backup-v'+V+'.json',data=JSON.stringify({app:'kidsynth',v:V,sounds,keymap:KM,midimap:MM,settings:S,now:P});
 try{if(window.claude?.use){const d=await claude.use('downloads');if(!d)throw 0;await d.save({filename:name,data})}else{const f=new File([data],name,{type:'application/json'});
@@ -279,7 +296,7 @@ else if(m.type==='cc')T.append(select([['0','Momentary button'],['1','Latching b
 if(sel)T.append(mk('button',{onclick:()=>{delete (mode==='midi'?MM:KM)[sel];cur=0;store(mode==='midi'?'midimap':'keymap',mode==='midi'?MM:KM);strip()}},'Clear'));
 T.append(mk('button',{onclick:e=>{if(e.target.textContent==='Clear all'){e.target.textContent='Really clear all?';return}if(mode==='midi'){MM={};store('midimap',MM)}else{KM={};store('keymap',KM)}strip()}},'Clear all'),mk('button',{onclick:()=>setMode(null)},'Done'))}
 function setMode(m){panic();mode=m;sel=null;cur=0;$('#pop').hidden=true;document.body.classList.toggle('mapping',!!m);$('#bMidi').setAttribute('aria-pressed',m==='midi');$('#bKey').setAttribute('aria-pressed',m==='key');if(m==='midi')connect().then(strip);strip()}
-tap($('#bSet'),()=>{if(mode)setMode(null);$('#pop').hidden=false;settings();connect(true)});
+tap($('#bSet'),()=>{if(mode)setMode(null);$('#pop').hidden=false;settings();connect(true);route()});
 tap($('#bMidi'),()=>setMode(mode==='midi'?null:'midi'));tap($('#bKey'),()=>setMode(mode==='key'?null:'key'));
 document.addEventListener('pointerdown',e=>{start();if(!mode)return;const c=e.target.closest('[data-map]');if(c){e.preventDefault();e.stopPropagation();sel=c.dataset.map;cur=0;strip()}},true);
 const NOTES=['KeyA','KeyW','KeyS','KeyE','KeyD','KeyF','KeyT','KeyG','KeyY','KeyH','KeyU','KeyJ','KeyK','KeyO','KeyL','KeyP','Semicolon'];
